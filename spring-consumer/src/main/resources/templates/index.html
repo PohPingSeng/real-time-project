@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube Data Analytics</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- WebSocket libraries -->
+    <script src="/webjars/sockjs-client/1.5.1/sockjs.min.js"></script>
+    <script src="/webjars/stomp-websocket/2.3.4/stomp.min.js"></script>
+    <!-- CountUp.js for smooth number transitions -->
+    <script src="https://cdn.jsdelivr.net/npm/countup.js@2.6.0/dist/countUp.umd.min.js"></script>
+    <script>
+        // Fallback if the CDN fails - define a minimal CountUp implementation
+        if (typeof CountUp === 'undefined') {
+            window.CountUp = class CountUp {
+                constructor(target, endVal, options) {
+                    this.target = typeof target === 'string' ? document.getElementById(target) : target;
+                    this.endVal = endVal;
+                    this.options = options || {};
+                }
+                start() {
+                    if (this.target) this.target.textContent = this.endVal;
+                    return true;
+                }
+                update(newEndVal) {
+                    this.endVal = newEndVal;
+                    if (this.target) this.target.textContent = this.endVal;
+                    return true;
+                }
+            };
+            console.log("Using CountUp fallback implementation");
+        }
+    </script>
+    <style>
+        .container {
+            max-width: 1000px;
+            margin-top: 50px;
+            margin-bottom: 50px;
+        }
+        .card {
+            margin-bottom: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .stat-card {
+            min-height: 200px;
+        }
+        .video-card {
+            margin-bottom: 1.5rem;
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+        .video-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 8px 15px rgba(0,0,0,0.1);
+        }
+        .comment-section {
+            background-color: rgba(0, 0, 0, 0.03);
+            border-radius: 8px;
+            padding: 1rem;
+            margin-top: 1rem;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .comment-item {
+            border-left: 3px solid #6c757d;
+            padding-left: 10px;
+            margin-bottom: 10px;
+        }
+        /* Styles for highlighting updated values */
+        .count-number {
+            position: relative;
+            display: inline-block;
+        }
+        .count-number.updating {
+            animation: pulse 0.5s ease-in-out;
+        }
+        @keyframes pulse {
+            0% { color: inherit; transform: scale(1); }
+            50% { color: #0d6efd; transform: scale(1.1); }
+            100% { color: inherit; transform: scale(1); }
+        }
+        .stat-card.updated {
+            animation: cardHighlight 1s ease-out;
+        }
+        @keyframes cardHighlight {
+            0% {
+                transform: scale(1);
+                box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            }
+            50% {
+                transform: scale(1.02);
+                box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+            }
+            100% {
+                transform: scale(1);
+                box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            }
+        }
+        /* Video card highlight animation */
+        .video-card.highlight {
+            animation: videoHighlight 1s ease-out;
+        }
+        @keyframes videoHighlight {
+            0% { background-color: transparent; }
+            50% { background-color: rgba(255, 255, 0, 0.2); }
+            100% { background-color: transparent; }
+        }
+        /* Notification styles */
+        #update-notification {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            padding: 10px 20px;
+            border-radius: 5px;
+            color: #fff;
+            font-weight: bold;
+            z-index: 9999;
+            transition: opacity 0.5s ease-in-out;
+            opacity: 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Error Alert -->
+        <div th:if="${error}" class="alert alert-danger alert-dismissible fade show mb-4" role="alert">
+            <strong>Error:</strong> <span th:text="${error}">An error occurred</span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+
+        <h1 class="mb-4">YouTube Data Analytics</h1>
+        
+        <div class="row">
+            <div class="col-md-6">
+                <div class="card stat-card">
+                    <div class="card-header bg-primary text-white">
+                        Highest Subscribers
+                    </div>
+                    <div class="card-body">
+                        <div th:if="${analytics != null && analytics.highestSubscribers != null}">
+                            <h5 class="card-title" th:text="${analytics.highestSubscribers.channelName}">Channel Name</h5>
+                            <p class="card-text">
+                                <strong>Subscribers:</strong> <span id="highestSubscriberCount" class="count-number" th:text="${analytics.highestSubscribers.subscriberCount}">0</span><br>
+                                <strong>Video:</strong> <span th:text="${analytics.highestSubscribers.videoTitle}">Video Title</span>
+                            </p>
+                        </div>
+                        <div th:if="${analytics == null || analytics.highestSubscribers == null}">
+                            <p class="card-text">No data available</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-6">
+                <div class="card stat-card">
+                    <div class="card-header bg-success text-white">
+                        Highest Videos
+                    </div>
+                    <div class="card-body">
+                        <div th:if="${analytics != null && analytics.highestVideos != null}">
+                            <h5 class="card-title" th:text="${analytics.highestVideos.channelName}">Channel Name</h5>
+                            <p class="card-text">
+                                <strong>Videos Count:</strong> <span id="highestVideoCount" class="count-number" th:text="${analytics.highestVideos.videoCount}">0</span><br>
+                                <strong>Video:</strong> <span th:text="${analytics.highestVideos.videoTitle}">Video Title</span>
+                            </p>
+                        </div>
+                        <div th:if="${analytics == null || analytics.highestVideos == null}">
+                            <p class="card-text">No data available</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="row">
+            <div class="col-md-6">
+                <div class="card stat-card">
+                    <div class="card-header bg-info text-white">
+                        Highest Comments
+                    </div>
+                    <div class="card-body">
+                        <div th:if="${analytics != null && analytics.highestComments != null}">
+                            <h5 class="card-title" th:text="${analytics.highestComments.channelName}">Channel Name</h5>
+                            <p class="card-text">
+                                <strong>Comments:</strong> <span id="highestCommentCount" class="count-number" th:text="${analytics.highestComments.commentCount}">0</span><br>
+                                <strong>Video:</strong> <span th:text="${analytics.highestComments.videoTitle}">Video Title</span>
+                            </p>
+                        </div>
+                        <div th:if="${analytics == null || analytics.highestComments == null}">
+                            <p class="card-text">No data available</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-6">
+                <div class="card stat-card">
+                    <div class="card-header bg-danger text-white">
+                        Highest Likes
+                    </div>
+                    <div class="card-body">
+                        <div th:if="${analytics != null && analytics.highestLikes != null}">
+                            <h5 class="card-title" th:text="${analytics.highestLikes.channelName}">Channel Name</h5>
+                            <p class="card-text">
+                                <strong>Likes:</strong> <span id="highestLikeCount" class="count-number" th:text="${analytics.highestLikes.likeCount}">0</span><br>
+                                <strong>Video:</strong> <span th:text="${analytics.highestLikes.videoTitle}">Video Title</span>
+                            </p>
+                        </div>
+                        <div th:if="${analytics == null || analytics.highestLikes == null}">
+                            <p class="card-text">No data available</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Additional Feature 1: Most Active Channels -->
+        <div class="card">
+            <div class="card-header bg-warning">
+                Most Active Channels
+            </div>
+            <div class="card-body">
+                <table class="table" th:if="${analytics != null && analytics.mostActiveChannels != null}">
+                    <thead>
+                        <tr>
+                            <th>Channel Name</th>
+                            <th>Count</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="channel : ${analytics.mostActiveChannels}">
+                            <td th:text="${channel.key}">Channel Name</td>
+                            <td th:text="${channel.value}">0</td>
+                        </tr>
+                        <tr th:if="${analytics.mostActiveChannels.empty}">
+                            <td colspan="2" class="text-center">No data available</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        
+        <!-- Additional Feature 2: Average Statistics -->
+        <div class="card">
+            <div class="card-header bg-secondary text-white">
+                Average Statistics
+            </div>
+            <div class="card-body">
+                <div class="row" th:if="${analytics != null}">
+                    <div class="col-md-3">
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5>Avg. Subscribers</h5>
+                                <p class="display-6"><span id="avgSubscribers" class="count-number" th:text="${#numbers.formatDecimal(analytics.averageSubscribers, 0, 0)}">0</span></p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5>Avg. Videos</h5>
+                                <p class="display-6"><span id="avgVideos" class="count-number" th:text="${#numbers.formatDecimal(analytics.averageVideos, 0, 0)}">0</span></p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5>Avg. Comments</h5>
+                                <p class="display-6"><span id="avgComments" class="count-number" th:text="${#numbers.formatDecimal(analytics.averageComments, 0, 0)}">0</span></p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5>Avg. Likes</h5>
+                                <p class="display-6"><span id="avgLikes" class="count-number" th:text="${#numbers.formatDecimal(analytics.averageLikes, 0, 0)}">0</span></p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div th:if="${analytics == null}">
+                    <p class="card-text">No data available</p>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Processed Videos -->
+        <div class="card mt-4">
+            <div class="card-header bg-info text-white">
+                <h5 class="mb-0">Analyzed Videos with Even-Length Comments</h5>
+            </div>
+            <div class="card-body">
+                <div th:if="${processedVideos != null && !processedVideos.empty}">
+                    <div class="row">
+                        <div th:each="video : ${processedVideos}" class="col-12">
+                            <div class="card video-card" th:attr="data-video-id=${video.videoId}">
+                                <div class="card-header">
+                                    <i class="fab fa-youtube text-danger me-2"></i> 
+                                    <span th:text="${video.videoTitle}">Video Title</span>
+                                </div>
+                                <div class="card-body">
+                                    <div class="row">
+                                        <div class="col-md-7">
+                                            <p><strong>Channel:</strong> <span th:text="${video.channelName}">Channel Name</span></p>
+                                            <div class="d-flex flex-wrap">
+                                                <div class="me-4 mb-2">
+                                                    <i class="fas fa-users me-1"></i> 
+                                                    <span th:attr="id='sub-' + ${video.videoId}" class="count-number" th:text="${video.subscriberCount}">0</span> subscribers
+                                                </div>
+                                                <div class="me-4 mb-2">
+                                                    <i class="fas fa-video me-1"></i> 
+                                                    <span th:attr="id='vid-' + ${video.videoId}" class="count-number" th:text="${video.videoCount}">0</span> videos
+                                                </div>
+                                                <div class="me-4 mb-2">
+                                                    <i class="fas fa-comment me-1"></i> 
+                                                    <span th:attr="id='com-' + ${video.videoId}" class="count-number" th:text="${video.commentCount}">0</span> comments
+                                                </div>
+                                                <div class="me-4 mb-2">
+                                                    <i class="fas fa-thumbs-up me-1"></i> 
+                                                    <span th:attr="id='like-' + ${video.videoId}" class="count-number" th:text="${video.likeCount}">0</span> likes
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-5 text-md-end">
+                                            <a th:href="${video.videoUrl}" 
+                                               class="btn btn-sm btn-primary"
+                                               title="View Video"
+                                               target="_blank">
+                                                <i class="fas fa-external-link-alt"></i> View
+                                            </a>
+                                        </div>
+                                    </div>
+                                    
+                                    <!-- Even Length Comments -->
+                                    <div th:if="${video.comments != null && !video.comments.empty}" class="comment-section mt-3">
+                                        <h6><i class="fas fa-comments me-2"></i> Even-Length Comments</h6>
+                                        <div th:each="comment : ${video.comments}" class="comment-item">
+                                            <p th:text="${comment}">Comment text here</p>
+                                            <small class="text-muted">Length: <span th:text="${comment.length()}">0</span> (even)</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div th:if="${processedVideos == null || processedVideos.empty}">
+                    <p>No processed videos available</p>
+                </div>
+            </div>
+        </div>
+        
+        <div class="text-center mt-4 mb-4">
+            <p>Total Videos Processed: <span id="totalVideosProcessed" class="count-number" th:text="${analytics != null ? analytics.totalVideosProcessed : 0}">0</span></p>
+        </div>
+    </div>
+    
+    <!-- Notification container (will be populated dynamically) -->
+    <div id="update-notification" style="opacity: 0;"></div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // CountUp.js options
+        const countUpOptions = {
+            duration: 1,
+            useEasing: true,
+            useGrouping: true,
+            separator: ',',
+            decimal: '.'
+        };
+        
+        // Initialize CountUp instances for all count numbers
+        const countUps = {};
+        
+        // Store previous values to detect changes
+        const previousValues = {};
+        
+        // Track last update time
+        let lastUpdateTimestamp = Date.now();
+        
+        // WebSocket connection variables
+        let stompClient = null;
+        let connected = false;
+        let reconnectAttempts = 0;
+        let maxReconnectAttempts = 10;
+        let reconnectInterval = 2000; // 2 seconds
+        
+        // Function to connect to WebSocket
+        function connectWebSocket() {
+            if (connected) return;
+            
+            console.log("Connecting to WebSocket...");
+            
+            try {
+                // Create SockJS and STOMP client with relative URL
+                const socket = new SockJS('./ws-youtube');
+                stompClient = Stomp.over(socket);
+                
+                // Disable debug logging to reduce console noise
+                stompClient.debug = null;
+                
+                // Connect and subscribe
+                stompClient.connect({}, function(frame) {
+                    console.log('WebSocket Connected: ' + frame);
+                    connected = true;
+                    reconnectAttempts = 0;
+                    
+                    // Subscribe to dashboard updates
+                    stompClient.subscribe('/topic/dashboard', function(message) {
+                        console.log("Received WebSocket dashboard update");
+                        try {
+                            const data = JSON.parse(message.body);
+                            handleDashboardUpdate(data);
+                            
+                            // If we received an update, refresh the page to get the latest
+                            // even-length comments and highest metrics data
+                            if (data.highestSubscribers || data.highestVideos || 
+                                data.highestComments || data.highestLikes) {
+                                // Reload the page after a short delay to get fresh data
+                                setTimeout(() => {
+                                    window.location.reload();
+                                }, 1000);
+                            }
+                            
+                            // Update timestamp to track when we last received an update
+                            lastUpdateTimestamp = Date.now();
+                        } catch (e) {
+                            console.error("Error processing dashboard update:", e);
+                        }
+                    });
+                    
+                    // Subscribe to global updates
+                    stompClient.subscribe('/topic/youtubeUpdates', function(message) {
+                        console.log("Received WebSocket global update");
+                        try {
+                            const data = JSON.parse(message.body);
+                            // Update timestamp to track when we last received an update
+                            lastUpdateTimestamp = Date.now();
+                            
+                            // Force refresh the page when we get a global update
+                            window.location.reload();
+                        } catch (e) {
+                            console.error("Error processing global update:", e);
+                        }
+                    });
+                    
+                    // Subscribe to individual video updates
+                    const videos = document.querySelectorAll('.video-card');
+                    videos.forEach(card => {
+                        const videoId = card.getAttribute('data-video-id');
+                        if (videoId) {
+                            stompClient.subscribe('/topic/video/' + videoId, function(message) {
+                                console.log(`Received WebSocket update for video: ${videoId}`);
+                                try {
+                                    const data = JSON.parse(message.body);
+                                    handleVideoUpdate(data);
+                                    
+                                    // Force reload to refresh the video data and comments list
+                                    setTimeout(() => {
+                                        window.location.reload();
+                                    }, 1000);
+                                    
+                                    // Update timestamp to track when we last received an update
+                                    lastUpdateTimestamp = Date.now();
+                                } catch (e) {
+                                    console.error(`Error processing video update for ${videoId}:`, e);
+                                }
+                            });
+                        }
+                    });
+                }, function(error) {
+                    console.error("STOMP connection error:", error);
+                    connected = false;
+                    
+                    // Attempt to reconnect with exponential backoff
+                    if (reconnectAttempts < maxReconnectAttempts) {
+                        reconnectAttempts++;
+                        const delay = reconnectInterval * Math.pow(1.5, reconnectAttempts - 1);
+                        console.log(`Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${maxReconnectAttempts})...`);
+                        setTimeout(connectWebSocket, delay);
+                    } else {
+                        console.error(`Failed to connect after ${maxReconnectAttempts} attempts. Falling back to polling.`);
+                        // Ensure we're polling for updates
+                        fetchDashboardData();
+                    }
+                });
+                
+            } catch (e) {
+                console.error("Error setting up WebSocket:", e);
+                connected = false;
+            }
+        }
+        
+        // Function to handle dashboard updates from WebSocket
+        function handleDashboardUpdate(data) {
+            console.log("Processing dashboard update:", data);
+            
+            // Update average statistics
+            updateCountWithEffect('avgSubscribers', Math.round(data.averageSubscribers));
+            updateCountWithEffect('avgVideos', Math.round(data.averageVideos));
+            updateCountWithEffect('avgComments', Math.round(data.averageComments));
+            updateCountWithEffect('avgLikes', Math.round(data.averageLikes));
+            
+            // Update total videos processed
+            updateCountWithEffect('totalVideosProcessed', data.totalVideosProcessed);
+            
+            // Update highest subscribers section
+            if (data.highestSubscribers) {
+                const subscriberCard = document.querySelector('.card-header.bg-primary').closest('.card');
+                if (subscriberCard) {
+                    const cardTitle = subscriberCard.querySelector('.card-title');
+                    const videoTitle = subscriberCard.querySelector('.card-text span:not(.count-number)');
+                    
+                    if (cardTitle) cardTitle.textContent = data.highestSubscribers.channelName;
+                    if (videoTitle) videoTitle.textContent = data.highestSubscribers.videoTitle;
+                    
+                    const updated = updateCountWithEffect('highestSubscriberCount', data.highestSubscribers.subscriberCount);
+                    if (updated) {
+                        highlightCard('bg-primary');
+                    }
+                }
+            }
+            
+            // Update highest videos section
+            if (data.highestVideos) {
+                const videosCard = document.querySelector('.card-header.bg-success').closest('.card');
+                if (videosCard) {
+                    const cardTitle = videosCard.querySelector('.card-title');
+                    const videoTitle = videosCard.querySelector('.card-text span:not(.count-number)');
+                    
+                    if (cardTitle) cardTitle.textContent = data.highestVideos.channelName;
+                    if (videoTitle) videoTitle.textContent = data.highestVideos.videoTitle;
+                    
+                    const updated = updateCountWithEffect('highestVideoCount', data.highestVideos.videoCount);
+                    if (updated) {
+                        highlightCard('bg-success');
+                    }
+                }
+            }
+            
+            // Update highest comments section
+            if (data.highestComments) {
+                const commentsCard = document.querySelector('.card-header.bg-info').closest('.card');
+                if (commentsCard) {
+                    const cardTitle = commentsCard.querySelector('.card-title');
+                    const videoTitle = commentsCard.querySelector('.card-text span:not(.count-number)');
+                    
+                    if (cardTitle) cardTitle.textContent = data.highestComments.channelName;
+                    if (videoTitle) videoTitle.textContent = data.highestComments.videoTitle;
+                    
+                    const updated = updateCountWithEffect('highestCommentCount', data.highestComments.commentCount);
+                    if (updated) {
+                        highlightCard('bg-info');
+                    }
+                }
+            }
+            
+            // Update highest likes section
+            if (data.highestLikes) {
+                const likesCard = document.querySelector('.card-header.bg-danger').closest('.card');
+                if (likesCard) {
+                    const cardTitle = likesCard.querySelector('.card-title');
+                    const videoTitle = likesCard.querySelector('.card-text span:not(.count-number)');
+                    
+                    if (cardTitle) cardTitle.textContent = data.highestLikes.channelName;
+                    if (videoTitle) videoTitle.textContent = data.highestLikes.videoTitle;
+                    
+                    const updated = updateCountWithEffect('highestLikeCount', data.highestLikes.likeCount);
+                    if (updated) {
+                        highlightCard('bg-danger');
+                    }
+                }
+            }
+            
+            // Update most active channels if available
+            if (data.mostActiveChannels && typeof data.mostActiveChannels === 'object') {
+                updateActiveChannelsTable(data.mostActiveChannels);
+            }
+            
+            // Show notification
+            showUpdateNotification("Dashboard updated", "info");
+            lastUpdateTimestamp = Date.now();
+        }
+        
+        // Function to handle video updates from WebSocket
+        function handleVideoUpdate(data) {
+            console.log("Processing video update:", data);
+            
+            if (!data || !data.videoId) {
+                console.warn("Invalid video data received:", data);
+                return;
+            }
+            
+            // Check if this video is deleted
+            if (data.deleted === true) {
+                console.log(`Video ${data.videoId} was deleted, refreshing page...`);
+                // For simplicity, just reload the page
+            window.location.reload();
+                return;
+            }
+            
+            // Find the video card
+            const card = document.querySelector(`.video-card[data-video-id="${data.videoId}"]`);
+            if (!card) {
+                console.log(`No card found for video ${data.videoId}, might be a new video`);
+                // Could handle adding new videos here, but for simplicity we'll just reload
+                // when we detect a new video that's not in our current view
+                return;
+            }
+            
+            // Update all stats with animation effects
+            const subId = `sub-${data.videoId}`;
+            const vidId = `vid-${data.videoId}`;
+            const comId = `com-${data.videoId}`;
+            const likeId = `like-${data.videoId}`;
+            
+            const subUpdated = updateCountWithEffect(subId, data.subscriberCount);
+            const vidUpdated = updateCountWithEffect(vidId, data.videoCount);
+            const comUpdated = updateCountWithEffect(comId, data.commentCount);
+            const likeUpdated = updateCountWithEffect(likeId, data.likeCount);
+            
+            // If any value was updated, highlight the card and show notification
+            if (subUpdated || vidUpdated || comUpdated || likeUpdated) {
+                // Add a temporary highlight to the card
+                card.classList.add('highlight');
+                
+                // Reset after animation completes
+                setTimeout(() => {
+                    card.classList.remove('highlight');
+                }, 1000);
+                
+                // Show notification
+                showUpdateNotification(`"${data.videoTitle}" updated`, "success");
+            }
+        }
+        
+        // Function to initialize all CountUp instances
+        function initializeCountUps() {
+            document.querySelectorAll('.count-number').forEach(el => {
+                const id = el.id;
+                if (!id) return;
+                
+                const value = parseInt(el.textContent) || 0;
+                previousValues[id] = value;
+                
+                try {
+                    countUps[id] = new CountUp(id, value, countUpOptions);
+                    countUps[id].start();
+                } catch (e) {
+                    console.error(`Error initializing CountUp for ${id}:`, e);
+                }
+            });
+        }
+        
+        // Function to update count with visual effect
+        function updateCountWithEffect(elementId, newValue) {
+            const element = document.getElementById(elementId);
+            if (!element) return false;
+            
+            const oldValue = previousValues[elementId] || parseInt(element.textContent) || 0;
+            
+            if (newValue !== oldValue) {
+                console.log(`Updating ${elementId}: ${oldValue} -> ${newValue}`);
+                
+                // Add pulse animation
+                element.classList.add('updating');
+                
+                // Update with CountUp animation if available
+                if (countUps[elementId]) {
+                    countUps[elementId].update(newValue);
+                } else {
+                    // Fallback to direct update
+                    element.textContent = newValue;
+                }
+                
+                // Store the new value
+                previousValues[elementId] = newValue;
+                
+                // Remove animation class after animation completes
+                setTimeout(() => {
+                    element.classList.remove('updating');
+                }, 1000);
+                
+                return true;
+            }
+            
+            return false;
+        }
+        
+        // Function to highlight a card when updated
+        function highlightCard(cardClass) {
+            const card = document.querySelector('.stat-card.' + cardClass);
+            if (card) {
+                card.classList.add('updated');
+                setTimeout(() => {
+                    card.classList.remove('updated');
+                }, 1000);
+            }
+        }
+        
+        // Function to show update notifications
+        function showUpdateNotification(message, type = 'success', duration = 3000) {
+            // Track notifications to avoid duplicates
+            if (window.lastNotification && 
+                window.lastNotification.message === message && 
+                Date.now() - window.lastNotification.time < 2000) {
+                console.log("Skipping duplicate notification:", message);
+                return;
+            }
+            
+            // Get notification element
+            const notification = document.getElementById('update-notification');
+            
+            // Set type-specific styles
+            if (type === 'success') {
+                notification.style.backgroundColor = '#28a745';
+            } else if (type === 'error') {
+                notification.style.backgroundColor = '#dc3545';
+            } else if (type === 'info') {
+                notification.style.backgroundColor = '#17a2b8';
+            } else if (type === 'warning') {
+                notification.style.backgroundColor = '#ffc107';
+                notification.style.color = '#212529';
+            }
+
+            // Set content and show
+            notification.textContent = message;
+            notification.style.opacity = '1';
+            
+            // Store this notification to prevent duplicates
+            window.lastNotification = {
+                message: message,
+                time: Date.now()
+            };
+
+            // Auto-hide after duration
+            setTimeout(() => {
+                notification.style.opacity = '0';
+            }, duration);
+        }
+        
+        // Function to fetch analytics data
+        function fetchAnalyticsData() {
+            fetch('/api/analytics')
+                .then(response => response.json())
+                .then(data => {
+                    let hasUpdates = false;
+                    
+                    // Update highest counts with animation if changed
+                    if (data.highestSubscribers) {
+                        const updated = updateCountWithEffect('highestSubscriberCount', data.highestSubscribers.subscriberCount);
+                        if (updated) {
+                            highlightCard('bg-primary');
+                            hasUpdates = true;
+                        }
+                    }
+                    
+                    if (data.highestVideos) {
+                        const updated = updateCountWithEffect('highestVideoCount', data.highestVideos.videoCount);
+                        if (updated) {
+                            highlightCard('bg-success');
+                            hasUpdates = true;
+                        }
+                    }
+                    
+                    if (data.highestComments) {
+                        const updated = updateCountWithEffect('highestCommentCount', data.highestComments.commentCount);
+                        if (updated) {
+                            highlightCard('bg-info');
+                            hasUpdates = true;
+                        }
+                    }
+                    
+                    if (data.highestLikes) {
+                        const updated = updateCountWithEffect('highestLikeCount', data.highestLikes.likeCount);
+                        if (updated) {
+                            highlightCard('bg-danger');
+                            hasUpdates = true;
+                        }
+                    }
+                    
+                    // Update average statistics
+                    const avgSubUpdated = updateCountWithEffect('avgSubscribers', Math.round(data.averageSubscribers));
+                    const avgVidUpdated = updateCountWithEffect('avgVideos', Math.round(data.averageVideos));
+                    const avgComUpdated = updateCountWithEffect('avgComments', Math.round(data.averageComments));
+                    const avgLikeUpdated = updateCountWithEffect('avgLikes', Math.round(data.averageLikes));
+                    
+                    if (avgSubUpdated || avgVidUpdated || avgComUpdated || avgLikeUpdated) {
+                        highlightCard('bg-secondary');
+                        hasUpdates = true;
+                    }
+                    
+                    // Update total videos processed
+                    const totalUpdated = updateCountWithEffect('totalVideosProcessed', data.totalVideosProcessed);
+                    if (totalUpdated) {
+                        hasUpdates = true;
+                    }
+                    
+                    // Show notification if any updates occurred
+                    if (hasUpdates) {
+                        showUpdateNotification("Analytics updated", "info");
+                        lastUpdateTimestamp = Date.now();
+                    }
+                })
+                .catch(error => console.error('Error fetching analytics data:', error));
+        }
+        
+        // Function to update individual video data
+        function updateVideoData() {
+            // Get all video cards
+            const videoCards = document.querySelectorAll('.video-card');
+            
+            videoCards.forEach(card => {
+                // Get video ID from the card
+                const videoId = card.getAttribute('data-video-id');
+                if (!videoId) return;
+                
+                // Fetch the latest data for this video
+                fetch(`/api/videos/${videoId}`)
+                    .then(response => {
+                        if (!response.ok) {
+                            throw new Error('Video not found');
+                        }
+                        return response.json();
+                    })
+                    .then(video => {
+                        // Update all stats with animation effects
+                        const subId = `sub-${videoId}`;
+                        const vidId = `vid-${videoId}`;
+                        const comId = `com-${videoId}`;
+                        const likeId = `like-${videoId}`;
+                        
+                        const subUpdated = updateCountWithEffect(subId, video.subscriberCount);
+                        const vidUpdated = updateCountWithEffect(vidId, video.videoCount);
+                        const comUpdated = updateCountWithEffect(comId, video.commentCount);
+                        const likeUpdated = updateCountWithEffect(likeId, video.likeCount);
+                        
+                        // If any value was updated, highlight the card and show notification
+                        if (subUpdated || vidUpdated || comUpdated || likeUpdated) {
+                            // Add a temporary highlight to the card
+                            card.classList.add('highlight');
+                            
+                            // Reset after animation completes
+                            setTimeout(() => {
+                                card.classList.remove('highlight');
+                            }, 1000);
+                            
+                            // Show notification
+                            showUpdateNotification(`"${video.videoTitle}" updated`, "success");
+                            lastUpdateTimestamp = Date.now();
+                        }
+                    })
+                    .catch(error => console.error(`Error updating video ${videoId}:`, error));
+            });
+        }
+        
+        // Function to update the most active channels table
+        function updateActiveChannelsTable(channelsData) {
+            const table = document.querySelector('.table');
+            if (!table) return;
+            
+            // Clear existing rows except header
+            const tbody = table.querySelector('tbody');
+            if (!tbody) return;
+            
+            // Clear existing rows
+            tbody.innerHTML = '';
+            
+            // Convert object to array of [channel, count] pairs and sort by count (descending)
+            const channelArray = Object.entries(channelsData)
+                .sort((a, b) => b[1] - a[1]);
+            
+            if (channelArray.length === 0) {
+                // No data case
+                const row = document.createElement('tr');
+                const cell = document.createElement('td');
+                cell.setAttribute('colspan', '2');
+                cell.textContent = 'No data available';
+                row.appendChild(cell);
+                tbody.appendChild(row);
+                return;
+            }
+            
+            // Add new rows
+            channelArray.forEach(([channel, count]) => {
+                const row = document.createElement('tr');
+                
+                const channelCell = document.createElement('td');
+                channelCell.textContent = channel;
+                row.appendChild(channelCell);
+                
+                const countCell = document.createElement('td');
+                countCell.textContent = count;
+                row.appendChild(countCell);
+                
+                tbody.appendChild(row);
+            });
+            
+            // Add highlight effect to the table
+            table.classList.add('table-hover');
+            setTimeout(() => {
+                table.classList.remove('table-hover');
+            }, 1000);
+        }
+        
+        // Initialize on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            // Initialize CountUp instances
+            initializeCountUps();
+            
+            // Connect to WebSocket
+            connectWebSocket();
+            
+            // Initial data fetch
+            fetchAnalyticsData();
+            updateVideoData();
+            
+            // Poll for updates every 5 seconds as fallback
+            setInterval(fetchAnalyticsData, 5000);
+            
+            // Poll for individual video updates every 7 seconds (staggered to reduce load)
+            setInterval(updateVideoData, 7000);
+            
+            // Check for long periods without updates and force refresh if needed
+            setInterval(() => {
+                const timeSinceLastUpdate = Date.now() - lastUpdateTimestamp;
+                if (timeSinceLastUpdate > 30000) { // 30 seconds
+                    console.log(`No updates in ${timeSinceLastUpdate}ms, forcing refresh`);
+                    fetchAnalyticsData();
+                    updateVideoData();
+                    
+                    // Also try to reconnect WebSocket if disconnected
+                    if (!connected) {
+                        connectWebSocket();
+                    }
+                }
+            }, 10000); // Check every 10 seconds
+            
+            // Add visibility change listener to reconnect if needed
+            document.addEventListener('visibilitychange', function() {
+                if (document.visibilityState === 'visible') {
+                    // Page is now visible, ensure WebSocket is connected
+                    if (!connected) {
+                        console.log("Page became visible, reconnecting WebSocket...");
+                        connectWebSocket();
+                    }
+                    // Also fetch data immediately when page becomes visible
+                    fetchAnalyticsData();
+                    updateVideoData();
+                }
+            });
+        });
+    </script>
+</body>
+</html> 

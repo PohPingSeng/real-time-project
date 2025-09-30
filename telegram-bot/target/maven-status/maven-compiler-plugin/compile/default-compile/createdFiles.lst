@@ -1,0 +1,9 @@
+com\techno\bot\config\TelegramBotConfig.class
+com\techno\bot\model\CommentData.class
+com\techno\bot\kafka\KafkaConsumer.class
+com\techno\bot\model\VideoData$VideoDataBuilder.class
+com\techno\bot\service\YouTubeDataBot.class
+com\techno\bot\TelegramBotApplication.class
+com\techno\bot\config\KafkaConsumerConfig.class
+com\techno\bot\model\CommentData$CommentDataBuilder.class
+com\techno\bot\model\VideoData.class

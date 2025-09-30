@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube Data Producer</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- WebSocket libraries -->
+    <script src="/webjars/sockjs-client/1.5.1/sockjs.min.js"></script>
+    <script src="/webjars/stomp-websocket/2.3.4/stomp.min.js"></script>
+    <!-- CountUp.js for smooth number transitions -->
+    <script src="https://cdn.jsdelivr.net/npm/countup.js@2.6.0/dist/countUp.umd.min.js"></script>
+    <style>
+        .container {
+            max-width: 800px;
+            margin-top: 50px;
+            margin-bottom: 50px;
+        }
+        .card {
+            margin-bottom: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .btn-icon {
+            padding: 0.25rem 0.5rem;
+            font-size: 0.875rem;
+        }
+        .video-count-alert {
+            background-color: #f8d7da;
+            color: #721c24;
+            border-radius: 8px;
+            padding: 10px 15px;
+            margin-bottom: 15px;
+        }
+
+
+
+        .btn-icon {
+            padding: 0.25rem 0.5rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Error Alert -->
+        <div th:if="${error}" class="alert alert-danger alert-dismissible fade show mb-4" role="alert">
+            <strong>Error:</strong> <span th:text="${error}">An error occurred</span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+
+        <h1 class="mb-4">YouTube Data Producer</h1>
+        
+        <div class="card">
+            <div class="card-header bg-primary text-white">
+                Add YouTube Video
+            </div>
+            <div class="card-body">
+                <div th:if="${videos != null && videos.size() >= maxVideos}" class="video-count-alert">
+                    <i class="fas fa-exclamation-triangle"></i> 
+                    Maximum limit of <span th:text="${maxVideos}">5</span> videos reached. Please delete some videos before adding more.
+                </div>
+                
+                <form id="videoForm">
+                    <div class="mb-3">
+                        <label for="videoUrl" class="form-label">YouTube Video URL</label>
+                        <input type="text" class="form-control" id="videoUrl" name="videoUrl" 
+                               placeholder="https://www.youtube.com/watch?v=..." 
+                               th:disabled="${videos != null && videos.size() >= maxVideos}" 
+                               required>
+                        <div class="form-text">Enter a valid YouTube video URL (e.g., https://www.youtube.com/watch?v=dQw4w9WgXcQ)</div>
+                    </div>
+                    <button type="submit" class="btn btn-primary" th:disabled="${videos != null && videos.size() >= maxVideos}">
+                        <i class="fas fa-plus-circle"></i> Submit
+                    </button>
+                    <button type="button" class="btn btn-danger ms-2" onclick="deleteAllVideos()" th:disabled="${videos == null || videos.isEmpty()}">
+                        <i class="fas fa-trash-alt"></i> Delete All Videos
+                    </button>
+                </form>
+            </div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header bg-secondary text-white">
+                Saved Videos (<span th:text="${videos != null ? videos.size() : 0}">0</span>/<span th:text="${maxVideos}">5</span>)
+            </div>
+            <div class="card-body">
+                <table class="table table-striped">
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>Channel</th>
+                            <th>Stats</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="video : ${videos}" th:attr="data-video-id=${video.videoId}">
+                            <td>
+                                <strong th:text="${video.videoTitle}">Video Title</strong>
+                                <br>
+                                <small class="text-muted" th:text="${video.videoUrl}">Video URL</small>
+                            </td>
+                            <td th:text="${video.channelName}">Channel Name</td>
+                            <td>
+                                <span class="badge bg-primary me-1" title="Subscribers">
+                                    <i class="fas fa-users"></i> <span th:text="${video.subscriberCount}" th:attr="data-video-id=${video.videoId},data-type='subscriber'">0</span>
+                                </span>
+                                <span class="badge bg-success me-1" title="Videos">
+                                    <i class="fas fa-video"></i> <span th:text="${video.videoCount}" th:attr="data-video-id=${video.videoId},data-type='video'">0</span>
+                                </span>
+                                <span class="badge bg-info me-1" title="Comments">
+                                    <i class="fas fa-comment"></i> <span th:text="${video.commentCount}" th:attr="data-video-id=${video.videoId},data-type='comment'">0</span>
+                                </span>
+                                <span class="badge bg-warning" title="Likes">
+                                    <i class="fas fa-thumbs-up"></i> <span th:text="${video.likeCount}" th:attr="data-video-id=${video.videoId},data-type='like'">0</span>
+                                </span>
+                            </td>
+                            <td>
+                                <button class="btn btn-sm btn-danger btn-icon"
+                                        th:data-video-id="${video.videoId}"
+                                        onclick="deleteVideo(this.getAttribute('data-video-id'))"
+                                        title="Delete Video">
+                                    <i class="fas fa-trash-alt"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr th:if="${videos == null || videos.isEmpty()}">
+                            <td colspan="4" class="text-center">No videos added yet</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    
+    <!-- JavaScript for form handling and WebSocket -->
+    <script>
+        // Store WebSocket connection
+        let stompClient = null;
+        let connected = false;
+        let reconnectAttempts = 0;
+        let maxReconnectAttempts = 10;
+        let reconnectInterval = 2000; // 2 seconds
+
+        // Track last update time for real-time synchronization
+        let lastUpdateTimestamp = Date.now();
+
+        // Store previous values to detect changes
+        const previousValues = {};
+        
+        // Connect to WebSocket
+        function connect() {
+            if (connected) return;
+            
+            console.log("Connecting to WebSocket...");
+            
+            try {
+                // Create SockJS and STOMP client
+                const socket = new SockJS('./ws-youtube');
+                stompClient = Stomp.over(socket);
+                
+                // Disable debug logging
+                stompClient.debug = null;
+                
+                // Connect and subscribe
+                stompClient.connect({}, function(frame) {
+                    console.log('WebSocket Connected: ' + frame);
+                    connected = true;
+                    reconnectAttempts = 0;
+                    
+                    // Subscribe to video updates
+                    stompClient.subscribe('/topic/videoUpdates', function(message) {
+                        console.log("Received WebSocket update");
+                        try {
+                            const data = JSON.parse(message.body);
+                            updateVideoData(data);
+                            lastUpdateTimestamp = Date.now();
+                        } catch (e) {
+                            console.error("Error processing update:", e);
+                        }
+                    });
+
+                    // Subscribe to individual video updates for real-time sync
+                    const videoRows = document.querySelectorAll('tr[data-video-id]');
+                    videoRows.forEach(row => {
+                        const videoId = row.getAttribute('data-video-id');
+                        if (videoId) {
+                            stompClient.subscribe('/topic/video/' + videoId, function(message) {
+                                console.log(`Received real-time update for video: ${videoId}`);
+                                try {
+                                    const data = JSON.parse(message.body);
+                                    updateVideoData(data);
+                                    lastUpdateTimestamp = Date.now();
+                                } catch (e) {
+                                    console.error(`Error processing video update for ${videoId}:`, e);
+                                }
+                            });
+                        }
+                    });
+                    
+                }, function(error) {
+                    console.error("STOMP connection error:", error);
+                    connected = false;
+                    
+                    // Attempt to reconnect with exponential backoff
+                    if (reconnectAttempts < maxReconnectAttempts) {
+                        reconnectAttempts++;
+                        const delay = reconnectInterval * Math.pow(1.5, reconnectAttempts - 1);
+                        console.log(`Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${maxReconnectAttempts})...`);
+                        setTimeout(connect, delay);
+                    }
+                });
+                
+            } catch (e) {
+                console.error("Error setting up WebSocket:", e);
+                connected = false;
+            }
+        }
+        
+        // Update video data when WebSocket message is received
+        function updateVideoData(data) {
+            console.log("Updating video data:", data);
+
+            if (data.videoId) {
+                let hasUpdates = false;
+
+                // Update subscriber count
+                if (updateStatWithAnimation(data.videoId, 'subscriber', data.subscriberCount)) {
+                    hasUpdates = true;
+                }
+
+                // Update video count
+                if (updateStatWithAnimation(data.videoId, 'video', data.videoCount)) {
+                    hasUpdates = true;
+                }
+
+                // Update comment count
+                if (updateStatWithAnimation(data.videoId, 'comment', data.commentCount)) {
+                    hasUpdates = true;
+                }
+
+                // Update like count
+                if (updateStatWithAnimation(data.videoId, 'like', data.likeCount)) {
+                    hasUpdates = true;
+                }
+
+                // If any updates occurred, highlight the row
+                if (hasUpdates) {
+                    const row = document.querySelector(`tr[data-video-id="${data.videoId}"]`);
+                    if (row) {
+                        row.classList.add('updating');
+                        setTimeout(() => {
+                            row.classList.remove('updating');
+                        }, 2000);
+                    }
+                }
+            }
+        }
+        
+        // Update a statistic with animation
+        function updateStatWithAnimation(videoId, type, newValue) {
+            if (newValue === undefined) return false;
+
+            const element = document.querySelector(`span[data-video-id="${videoId}"][data-type="${type}"]`);
+            if (element) {
+                const currentValue = parseInt(element.textContent.trim());
+                if (currentValue !== newValue) {
+                    console.log(`Updating ${type} for video ${videoId}: ${currentValue} -> ${newValue}`);
+
+                    // Store previous value for tracking
+                    const key = `${videoId}-${type}`;
+                    previousValues[key] = newValue;
+
+                    // Animate the change
+                    const countUp = new CountUp(element, newValue);
+                    countUp.start();
+
+                    // Highlight the badge
+                    const badge = element.closest('.badge');
+                    if (badge) {
+                        badge.classList.add('updating');
+                        setTimeout(() => {
+                            badge.classList.remove('updating');
+                        }, 2000);
+                    }
+
+                    return true; // Indicate that an update occurred
+                }
+            }
+            return false; // No update occurred
+        }
+        
+        // Form submission handler
+        document.getElementById('videoForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const videoUrl = document.getElementById('videoUrl').value.trim();
+            if (!videoUrl) {
+                alert('Please enter a YouTube video URL');
+                return;
+            }
+            
+            // Disable form during submission
+            const submitBtn = this.querySelector('button[type="submit"]');
+            const originalBtnText = submitBtn.innerHTML;
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
+            
+            // Send the request
+            fetch('/api/videos', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ videoUrl: videoUrl }),
+            })
+            .then(response => {
+                if (!response.ok) {
+                    return response.text().then(text => {
+                        throw new Error(text || 'Failed to add video');
+                    });
+                }
+                return response.json();
+            })
+            .then(data => {
+                console.log('Success:', data);
+                document.getElementById('videoUrl').value = '';
+                
+                // Reload the page to show the updated list
+                window.location.reload();
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error: ' + error.message);
+            })
+            .finally(() => {
+                // Re-enable form
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = originalBtnText;
+            });
+        });
+        
+        // Delete video function
+        function deleteVideo(videoId) {
+            if (!confirm('Are you sure you want to delete this video?')) {
+                return;
+            }
+            
+            fetch(`/api/videos/${videoId}`, {
+                method: 'DELETE',
+            })
+            .then(response => {
+                if (!response.ok) {
+                    return response.text().then(text => {
+                        throw new Error(text || 'Failed to delete video');
+                    });
+                }
+                return response.text();
+            })
+            .then(() => {
+                // Reload the page to show the updated list
+                window.location.reload();
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error: ' + error.message);
+            });
+        }
+        
+        // Delete all videos function
+        function deleteAllVideos() {
+            if (!confirm('Are you sure you want to delete ALL videos?')) {
+                return;
+            }
+            
+            fetch('/api/videos', {
+                method: 'DELETE',
+            })
+            .then(response => {
+                if (!response.ok) {
+                    return response.text().then(text => {
+                        throw new Error(text || 'Failed to delete all videos');
+                    });
+                }
+                return response.text();
+            })
+            .then(() => {
+                // Reload the page to show the updated list
+                window.location.reload();
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error: ' + error.message);
+            });
+        }
+        
+        // Function to poll for video updates (fallback when WebSocket is not available)
+        function pollVideoUpdates() {
+            const videoRows = document.querySelectorAll('tr[data-video-id]');
+
+            videoRows.forEach(row => {
+                const videoId = row.getAttribute('data-video-id');
+                if (videoId) {
+                    fetch(`/api/videos/${videoId}`)
+                        .then(response => {
+                            if (!response.ok) throw new Error('Failed to fetch video data');
+                            return response.json();
+                        })
+                        .then(video => {
+                            // Update all stats with animation effects
+                            let hasUpdates = false;
+
+                            if (updateStatWithAnimation(videoId, 'subscriber', video.subscriberCount)) {
+                                hasUpdates = true;
+                            }
+                            if (updateStatWithAnimation(videoId, 'video', video.videoCount)) {
+                                hasUpdates = true;
+                            }
+                            if (updateStatWithAnimation(videoId, 'comment', video.commentCount)) {
+                                hasUpdates = true;
+                            }
+                            if (updateStatWithAnimation(videoId, 'like', video.likeCount)) {
+                                hasUpdates = true;
+                            }
+
+                            // If any value was updated, highlight the row
+                            if (hasUpdates) {
+                                row.classList.add('updating');
+                                setTimeout(() => {
+                                    row.classList.remove('updating');
+                                }, 2000);
+                                lastUpdateTimestamp = Date.now();
+                            }
+                        })
+                        .catch(error => console.error(`Error updating video ${videoId}:`, error));
+                }
+            });
+        }
+
+        // Initialize on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            // Connect to WebSocket
+            connect();
+
+            // Set up polling for real-time updates (fallback)
+            setInterval(pollVideoUpdates, 5000); // Poll every 5 seconds
+
+            // Check for long periods without updates and force refresh if needed
+            setInterval(() => {
+                const timeSinceLastUpdate = Date.now() - lastUpdateTimestamp;
+                if (timeSinceLastUpdate > 30000) { // 30 seconds
+                    console.log(`No updates in ${timeSinceLastUpdate}ms, forcing refresh`);
+                    pollVideoUpdates();
+
+                    // Also try to reconnect WebSocket if disconnected
+                    if (!connected) {
+                        connect();
+                    }
+                }
+            }, 10000); // Check every 10 seconds
+        });
+    </script>
+</body>
+</html> 

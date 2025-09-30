@@ -1,0 +1,14 @@
+com\techno\producer\config\KafkaProducerConfig.class
+com\techno\producer\controller\VideoController.class
+com\techno\producer\ProducerApplication.class
+com\techno\producer\service\VideoDataService.class
+com\techno\producer\model\CommentData.class
+com\techno\producer\model\YoutubeData.class
+com\techno\producer\config\WebSocketConfig.class
+com\techno\producer\repository\VideoDataRepository.class
+com\techno\producer\config\YoutubeApiConfig.class
+com\techno\producer\util\HtmlUtils.class
+com\techno\producer\service\WebSocketService.class
+com\techno\producer\model\VideoData.class
+com\techno\producer\service\YoutubeApiService.class
+com\techno\producer\service\KafkaProducerService.class

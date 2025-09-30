@@ -1,0 +1,15 @@
+com\techno\consumer\model\YoutubeData.class
+com\techno\consumer\model\VideoData.class
+com\techno\consumer\model\CommentData.class
+com\techno\consumer\service\AnalyticsService.class
+com\techno\consumer\model\AnalyticsData.class
+com\techno\producer\model\CommentData.class
+com\techno\producer\model\VideoData$VideoDataBuilder.class
+com\techno\consumer\config\KafkaConsumerConfig.class
+com\techno\consumer\ConsumerApplication.class
+com\techno\consumer\service\WebSocketService.class
+com\techno\consumer\controller\AnalyticsController.class
+com\techno\consumer\config\WebSocketConfig.class
+com\techno\producer\model\VideoData.class
+com\techno\producer\model\CommentData$CommentDataBuilder.class
+com\techno\consumer\kafka\KafkaConsumer.class
